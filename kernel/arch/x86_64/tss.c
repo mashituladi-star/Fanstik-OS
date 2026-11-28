@@ -36,3 +36,8 @@ struct tss *tss_get_ptr(void)
 {
     return &tss;
 }
+
+uint64_t tss_get_kernel_stack_top(void)
+{
+    return kernel_stack_top;
+}

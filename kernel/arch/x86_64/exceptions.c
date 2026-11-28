@@ -67,9 +67,8 @@ void irq_handler_common(uint8_t vector)
 }
 
 /* Common handler for CPU exceptions (vectors 0-31).
- * Returns 1 if the exception is benign and execution can resume,
- * 0 if it is fatal (kernel_panic does not return). */
-int exception_handler_common(uint8_t vector, uint64_t error_code)
+ * All exceptions are fatal at this stage (kernel_panic does not return). */
+void exception_handler_common(uint8_t vector, uint64_t error_code)
 {
     __asm__ volatile("cli");
     serial_write_string("\r\n[FANSTIK EXCEPTION] ");
@@ -90,15 +89,6 @@ int exception_handler_common(uint8_t vector, uint64_t error_code)
     }
     serial_write_string("\r\n");
 
-    /* SIMD Floating-Point Exception (#XF, vector 19) can be raised spuriously
-     * from legacy SSE/x87 state left by the firmware. Log it and resume
-     * execution so development can continue. */
-    if (vector == 19u) {
-        serial_write_string("[FANSTIK EXCEPTION] #XF ignored, resuming.\r\n");
-        return 1;
-    }
-
     kernel_panic("unhandled CPU exception");
     /* Unreachable. */
-    return 0;
 }

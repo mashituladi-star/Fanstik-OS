@@ -35,5 +35,6 @@ void tss_init(void);
 void tss_set_rsp0(uint64_t rsp0);
 uint64_t tss_get_rsp0(void);
 struct tss *tss_get_ptr(void);
+uint64_t tss_get_kernel_stack_top(void);
 
 #endif /* FANSTIK_ARCH_TSS_H */

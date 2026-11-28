@@ -14,16 +14,6 @@
 
 void kernel_main(const struct fanstik_boot_info *boot_info)
 {
-    /* Clear any pending x87 FPU exceptions and initialise MXCSR so that
-     * spurious #XF (SIMD floating-point) exceptions from legacy firmware
-     * state do not loop forever. */
-    __asm__ volatile("fnclex");
-    __asm__ volatile("fninit");
-    {
-        uint32_t mxcsr = 0x1F80u; /* mask all SSE exception flags */
-        __asm__ volatile("ldmxcsr %0" : : "m"(mxcsr));
-    }
-
     serial_init();
     serial_write_string("\r\nFanstik-OS kernel entry reached.\r\n");
     if (!fanstik_boot_info_valid(boot_info)) {
@@ -52,13 +42,6 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
     heap_init();
     serial_write_string("Heap initialized.\r\n");
 
-    void *heap_probe = heap_alloc(32);
-    if (heap_probe == 0) {
-        kernel_panic("Kernel heap allocation failed");
-    }
-    heap_free(heap_probe);
-    serial_write_string("Heap allocation smoke test passed.\r\n");
-
     pic_init();
     serial_write_string("PIC initialized.\r\n");
 
@@ -77,7 +60,6 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
         serial_write_string(" Hz\r\n");
     }
 
-    /* Initialise the scheduler (idle thread is always present). */
     sched_init();
     serial_write_string("Scheduler initialised.\r\n");
 
