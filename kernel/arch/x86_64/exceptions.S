@@ -11,40 +11,6 @@ exception_dispatch:
     hlt
     jmp exception_dispatch
 
-/* Common dispatch for IRQs: RDI = vector. Saves clobbered registers,
- * calls the C handler, then returns via iretq. */
-irq_dispatch:
-    cli
-    cld
-    push %rax
-    push %rcx
-    push %rdx
-    push %rsi
-    push %rdi
-    push %r8
-    push %r9
-    push %r10
-    push %r11
-    push %r12
-    push %r13
-    push %r14
-    push %r15
-    call irq_handler_common
-    pop %r15
-    pop %r14
-    pop %r13
-    pop %r12
-    pop %r11
-    pop %r10
-    pop %r9
-    pop %r8
-    pop %rdi
-    pop %rsi
-    pop %rdx
-    pop %rcx
-    pop %rax
-    iretq
-
 /* ------------------------------------------------------------------ */
 /* Exceptions without error code                                      */
 /* ------------------------------------------------------------------ */
@@ -176,3 +142,38 @@ irq_no_err 45
 irq_no_err 46
 /* Vector 47: IRQ15  (secondary ATA)                                 */
 irq_no_err 47
+
+/* ------------------------------------------------------------------ */
+/* Common dispatch for IRQs: RDI = vector. Saves clobbered registers,
+ * calls the C handler, then returns via iretq. */
+irq_dispatch:
+    cli
+    cld
+    push %rax
+    push %rcx
+    push %rdx
+    push %rsi
+    push %rdi
+    push %r8
+    push %r9
+    push %r10
+    push %r11
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+    call irq_handler_common
+    pop %r15
+    pop %r14
+    pop %r13
+    pop %r12
+    pop %r11
+    pop %r10
+    pop %r9
+    pop %r8
+    pop %rdi
+    pop %rsi
+    pop %rdx
+    pop %rcx
+    pop %rax
+    iretq
