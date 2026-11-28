@@ -7,6 +7,7 @@
 #include <fanstik/mm/pmm.h>
 #include <fanstik/mm/vmm.h>
 #include <fanstik/panic.h>
+#include <fanstik/sched/thread.h>
 #include <fanstik/serial.h>
 
 void kernel_main(const struct fanstik_boot_info *boot_info)
@@ -58,6 +59,10 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
         serial_write_string(" Hz\r\n");
     }
 
+    /* Initialise the scheduler (idle thread is always present). */
+    sched_init();
+    serial_write_string("Scheduler initialised.\r\n");
+
     /* Enable the timer IRQ (IRQ0 = vector 32). */
     pic_unmask_irq(0);
 
@@ -86,29 +91,14 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
         serial_write_string("\r\n");
     }
 
-    /* Enable interrupts and wait for timer ticks. */
+    /* Enable interrupts and start the scheduler (does not return). */
     __asm__ volatile("sti");
-    serial_write_string("Interrupts enabled. Waiting for timer ticks...\r\n");
+    serial_write_string("Interrupts enabled. Starting scheduler...\r\n");
 
-    uint64_t last_ticks = 0;
+    sched_start();
+
+    /* Unreachable. */
     for (;;) {
         __asm__ volatile("hlt");
-        uint64_t ticks = pit_ticks_read();
-        if (ticks != last_ticks) {
-            serial_write_string("Tick: ");
-            {
-                char buf[24];
-                static const char hex[] = "0123456789ABCDEF";
-                uint64_t val = ticks;
-                for (int i = 0; i < 16; i++) {
-                    buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
-                }
-                buf[16] = '\0';
-                serial_write_string("0x");
-                serial_write_string(buf);
-                serial_write_string("\r\n");
-            }
-            last_ticks = ticks;
-        }
     }
 }

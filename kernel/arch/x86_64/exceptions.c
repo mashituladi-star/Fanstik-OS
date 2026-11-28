@@ -1,6 +1,7 @@
 #include <fanstik/arch/idt.h>
 #include <fanstik/arch/pic.h>
 #include <fanstik/arch/pit.h>
+#include <fanstik/sched/thread.h>
 #include <fanstik/panic.h>
 #include <fanstik/serial.h>
 
@@ -55,6 +56,7 @@ void irq_handler_common(uint8_t vector)
 
     if (irq == 0u) {
         pit_ticks++;
+        sched_tick();
     }
 
     pic_eoi(irq);
