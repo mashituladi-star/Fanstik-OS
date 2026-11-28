@@ -1,7 +1,9 @@
 #include <fanstik/arch/gdt.h>
 #include <fanstik/arch/idt.h>
 #include <fanstik/boot_info.h>
+#include <fanstik/mm/heap.h>
 #include <fanstik/mm/pmm.h>
+#include <fanstik/mm/vmm.h>
 #include <fanstik/panic.h>
 #include <fanstik/serial.h>
 
@@ -22,6 +24,19 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
 
     pmm_init(boot_info);
     serial_write_string("PMM initialized.\r\n");
+
+    vmm_init();
+    serial_write_string("VMM initialized.\r\n");
+
+    heap_init();
+    serial_write_string("Heap initialized.\r\n");
+
+    void *heap_probe = heap_alloc(32);
+    if (heap_probe == 0) {
+        kernel_panic("Kernel heap allocation failed");
+    }
+    heap_free(heap_probe);
+    serial_write_string("Heap allocation smoke test passed.\r\n");
 
     serial_write_string("Early kernel initialization complete.\r\n");
 

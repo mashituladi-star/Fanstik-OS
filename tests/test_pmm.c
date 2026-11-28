@@ -20,20 +20,29 @@ int main(void)
     pmm_test_setup(bitmap_buf, sizeof(bitmap_buf), total_pages);
 
     assert(pmm_total_pages() == total_pages);
-    assert(pmm_free_pages() == total_pages);
-    assert(pmm_used_pages() == 0);
+    assert(pmm_free_pages() == total_pages - 1);
+    assert(pmm_used_pages() == 1);
     assert(pmm_free_pages() + pmm_used_pages() == pmm_total_pages());
+
+    void *contiguous = pmm_alloc_contiguous(4);
+    assert(contiguous != 0);
+    assert(((uintptr_t)contiguous & (TEST_PAGE_SIZE - 1)) == 0);
+    assert(pmm_used_pages() == 5);
+    for (uint64_t i = 0; i < 4; i++) {
+        pmm_free((void *)((uintptr_t)contiguous + i * TEST_PAGE_SIZE));
+    }
+    assert(pmm_used_pages() == 1);
 
     /* Allocate and free a single page. */
     void *page1 = pmm_alloc();
     assert(page1 != 0);
     assert(((uintptr_t)page1 & (TEST_PAGE_SIZE - 1)) == 0u);
-    assert(pmm_free_pages() == total_pages - 1);
-    assert(pmm_used_pages() == 1);
+    assert(pmm_free_pages() == total_pages - 2);
+    assert(pmm_used_pages() == 2);
 
     pmm_free(page1);
-    assert(pmm_free_pages() == total_pages);
-    assert(pmm_used_pages() == 0);
+    assert(pmm_free_pages() == total_pages - 1);
+    assert(pmm_used_pages() == 1);
 
     /* Allocate many pages; they must be distinct and page-aligned. */
     void *pages[100];
@@ -45,21 +54,21 @@ int main(void)
             assert(pages[i] != pages[j]);
         }
     }
-    assert(pmm_free_pages() == total_pages - 100);
-    assert(pmm_used_pages() == 100);
+    assert(pmm_free_pages() == total_pages - 101);
+    assert(pmm_used_pages() == 101);
 
     /* Free them all. */
     for (int i = 0; i < 100; i++) {
         pmm_free(pages[i]);
     }
-    assert(pmm_free_pages() == total_pages);
-    assert(pmm_used_pages() == 0);
+    assert(pmm_free_pages() == total_pages - 1);
+    assert(pmm_used_pages() == 1);
 
     /* Freeing NULL or an already-free page must be a safe no-op. */
     pmm_free(0);
     pmm_free(page1); /* double free of an already-freed page is ignored */
-    assert(pmm_free_pages() == total_pages);
-    assert(pmm_used_pages() == 0);
+    assert(pmm_free_pages() == total_pages - 1);
+    assert(pmm_used_pages() == 1);
 
     printf("pmm tests: all checks passed\n");
     return 0;
