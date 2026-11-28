@@ -1,13 +1,49 @@
 .section .text
 .global exception_handler_common
+.global irq_handler_common
 
-/* Common dispatch: RDI = vector, RSI = error_code */
+/* Common dispatch for CPU exceptions: RDI = vector, RSI = error_code.
+ * All exceptions are fatal at this stage: hlt after handling. */
 exception_dispatch:
     cli
     cld
     call exception_handler_common
     hlt
     jmp exception_dispatch
+
+/* Common dispatch for IRQs: RDI = vector. Saves clobbered registers,
+ * calls the C handler, then returns via iretq. */
+irq_dispatch:
+    cli
+    cld
+    push %rax
+    push %rcx
+    push %rdx
+    push %rsi
+    push %rdi
+    push %r8
+    push %r9
+    push %r10
+    push %r11
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+    call irq_handler_common
+    pop %r15
+    pop %r14
+    pop %r13
+    pop %r12
+    pop %r11
+    pop %r10
+    pop %r9
+    pop %r8
+    pop %rdi
+    pop %rsi
+    pop %rdx
+    pop %rcx
+    pop %rax
+    iretq
 
 /* ------------------------------------------------------------------ */
 /* Exceptions without error code                                      */
@@ -93,3 +129,50 @@ exc_no_err 29
 exc_with_err 30
 /* Vector 31: Reserved                                               */
 exc_no_err 31
+
+/* ------------------------------------------------------------------ */
+/* IRQ handlers (vectors 32-47, no error code)                        */
+/* ------------------------------------------------------------------ */
+
+.macro irq_no_err vec
+    .global exception_stub_\vec
+    .type exception_stub_\vec, @function
+exception_stub_\vec:
+    movq $0x\vec, %rdi
+    xorq %rsi, %rsi
+    jmp irq_dispatch
+.size exception_stub_\vec, . - exception_stub_\vec
+.endm
+
+/* Vector 32: IRQ0  (timer)                                          */
+irq_no_err 32
+/* Vector 33: IRQ1  (keyboard)                                       */
+irq_no_err 33
+/* Vector 34: IRQ2  (cascade)                                        */
+irq_no_err 34
+/* Vector 35: IRQ3  (serial port 2)                                  */
+irq_no_err 35
+/* Vector 36: IRQ4  (serial port 1)                                  */
+irq_no_err 36
+/* Vector 37: IRQ5  (parallel port 2)                                */
+irq_no_err 37
+/* Vector 38: IRQ6  (floppy disk)                                    */
+irq_no_err 38
+/* Vector 39: IRQ7  (parallel port 1)                                */
+irq_no_err 39
+/* Vector 40: IRQ8  (RTC)                                            */
+irq_no_err 40
+/* Vector 41: IRQ9  (ACPI / SCI)                                     */
+irq_no_err 41
+/* Vector 42: IRQ10                                                  */
+irq_no_err 42
+/* Vector 43: IRQ11                                                  */
+irq_no_err 43
+/* Vector 44: IRQ12  (mouse)                                         */
+irq_no_err 44
+/* Vector 45: IRQ13  (FPU exception)                                 */
+irq_no_err 45
+/* Vector 46: IRQ14  (primary ATA)                                   */
+irq_no_err 46
+/* Vector 47: IRQ15  (secondary ATA)                                 */
+irq_no_err 47

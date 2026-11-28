@@ -1,4 +1,6 @@
 #include <fanstik/arch/idt.h>
+#include <fanstik/arch/pic.h>
+#include <fanstik/arch/pit.h>
 #include <fanstik/panic.h>
 #include <fanstik/serial.h>
 
@@ -28,10 +30,6 @@ static const char *exception_names[32] = {
     "Reserved",
     "Reserved",
     "Reserved",
-    "Reserved",
-    "Reserved",
-    "Reserved",
-    "Reserved",
     "Security Exception",
     "Reserved",
 };
@@ -49,6 +47,26 @@ static void print_hex64(uint64_t value)
     serial_write_string(buf);
 }
 
+/* Common handler for IRQ vectors 32-47. Acknowledges the PIC, accounts
+ * timer ticks for IRQ0, then returns to interrupted code via iretq. */
+void irq_handler_common(uint8_t vector)
+{
+    uint8_t irq = (uint8_t)(vector - PIC_IRQ_BASE);
+
+    if (irq == 0u) {
+        pit_ticks++;
+    }
+
+    pic_eoi(irq);
+
+    /* Unmask interrupts so nested interrupts can occur. The interrupted
+     * context will restore its own flags on iretq. */
+    __asm__ volatile("sti");
+}
+
+/* Common handler for CPU exceptions (vectors 0-31).
+ * Returns 1 if the exception is benign and execution can resume,
+ * 0 if it is fatal (kernel_panic does not return). */
 void exception_handler_common(uint8_t vector, uint64_t error_code)
 {
     __asm__ volatile("cli");
@@ -69,5 +87,15 @@ void exception_handler_common(uint8_t vector, uint64_t error_code)
         print_hex64(error_code);
     }
     serial_write_string("\r\n");
+
+    /* SIMD Floating-Point Exception (#XF, vector 19) can be raised spuriously
+     * from legacy SSE/x87 state left by the firmware. It is treated as fatal
+     * at this stage because resuming would re-execute the faulting instruction
+     * and loop forever. */
+    if (vector == 19u) {
+        kernel_panic("spurious #XF (SIMD floating-point exception)");
+    }
+
     kernel_panic("unhandled CPU exception");
+    /* Unreachable. */
 }

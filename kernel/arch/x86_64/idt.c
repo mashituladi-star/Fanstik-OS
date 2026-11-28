@@ -38,6 +38,24 @@ extern void exception_stub_29(void);
 extern void exception_stub_30(void);
 extern void exception_stub_31(void);
 
+/* IRQ stubs defined in exceptions.S (vectors 32-47). */
+extern void exception_stub_32(void);
+extern void exception_stub_33(void);
+extern void exception_stub_34(void);
+extern void exception_stub_35(void);
+extern void exception_stub_36(void);
+extern void exception_stub_37(void);
+extern void exception_stub_38(void);
+extern void exception_stub_39(void);
+extern void exception_stub_40(void);
+extern void exception_stub_41(void);
+extern void exception_stub_42(void);
+extern void exception_stub_43(void);
+extern void exception_stub_44(void);
+extern void exception_stub_45(void);
+extern void exception_stub_46(void);
+extern void exception_stub_47(void);
+
 static void *exception_stubs[32] = {
     exception_stub_0,  exception_stub_1,  exception_stub_2,  exception_stub_3,
     exception_stub_4,  exception_stub_5,  exception_stub_6,  exception_stub_7,
@@ -47,6 +65,13 @@ static void *exception_stubs[32] = {
     exception_stub_20, exception_stub_21, exception_stub_22, exception_stub_23,
     exception_stub_24, exception_stub_25, exception_stub_26, exception_stub_27,
     exception_stub_28, exception_stub_29, exception_stub_30, exception_stub_31,
+};
+
+static void *irq_stubs[16] = {
+    exception_stub_32,  exception_stub_33,  exception_stub_34,  exception_stub_35,
+    exception_stub_36,  exception_stub_37,  exception_stub_38,  exception_stub_39,
+    exception_stub_40,  exception_stub_41,  exception_stub_42,  exception_stub_43,
+    exception_stub_44,  exception_stub_45,  exception_stub_46,  exception_stub_47,
 };
 
 void idt_set_entry(uint8_t num, uint64_t handler, uint16_t selector,
@@ -67,12 +92,17 @@ void idt_init(void)
         idt_set_entry(i, 0, 0, 0, 0);
     }
 
-    /* Set up the first 32 CPU exception handlers. Exceptions with error
-     * codes: 8, 10, 11, 12, 13, 14, 17, 20, 30. The stubs already push the
-     * vector number in RDI and error code in RSI, so the type attribute is
-     * a normal 64-bit interrupt gate. */
+    /* Set up the first 32 CPU exception handlers. */
     for (int i = 0; i < 32; i++) {
         idt_set_entry((uint8_t)i, (uint64_t)(uintptr_t)exception_stubs[i],
+                      GDT_SEL_KERNEL_CODE, 0, IDT_TYPE_INTERRUPT_GATE);
+    }
+
+    /* Set up IRQ handlers at vectors 32-47. These use the irq_dispatch
+     * path in exceptions.S so they can return via iretq. */
+    for (int i = 0; i < 16; i++) {
+        idt_set_entry((uint8_t)(32 + i),
+                      (uint64_t)(uintptr_t)irq_stubs[i],
                       GDT_SEL_KERNEL_CODE, 0, IDT_TYPE_INTERRUPT_GATE);
     }
 

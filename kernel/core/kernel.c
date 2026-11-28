@@ -1,5 +1,7 @@
 #include <fanstik/arch/gdt.h>
 #include <fanstik/arch/idt.h>
+#include <fanstik/arch/pic.h>
+#include <fanstik/arch/pit.h>
 #include <fanstik/boot_info.h>
 #include <fanstik/mm/heap.h>
 #include <fanstik/mm/pmm.h>
@@ -38,6 +40,27 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
     heap_free(heap_probe);
     serial_write_string("Heap allocation smoke test passed.\r\n");
 
+    pic_init();
+    serial_write_string("PIC initialized.\r\n");
+
+    uint64_t timer_hz = pit_init(100ull);
+    serial_write_string("PIT initialized at ");
+    {
+        char buf[24];
+        static const char hex[] = "0123456789ABCDEF";
+        uint64_t val = timer_hz;
+        for (int i = 0; i < 16; i++) {
+            buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
+        }
+        buf[16] = '\0';
+        serial_write_string("0x");
+        serial_write_string(buf);
+        serial_write_string(" Hz\r\n");
+    }
+
+    /* Enable the timer IRQ (IRQ0 = vector 32). */
+    pic_unmask_irq(0);
+
     serial_write_string("Early kernel initialization complete.\r\n");
 
     /* Report memory stats. */
@@ -63,7 +86,29 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
         serial_write_string("\r\n");
     }
 
+    /* Enable interrupts and wait for timer ticks. */
+    __asm__ volatile("sti");
+    serial_write_string("Interrupts enabled. Waiting for timer ticks...\r\n");
+
+    uint64_t last_ticks = 0;
     for (;;) {
-        __asm__ volatile("cli; hlt");
+        __asm__ volatile("hlt");
+        uint64_t ticks = pit_ticks_read();
+        if (ticks != last_ticks) {
+            serial_write_string("Tick: ");
+            {
+                char buf[24];
+                static const char hex[] = "0123456789ABCDEF";
+                uint64_t val = ticks;
+                for (int i = 0; i < 16; i++) {
+                    buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
+                }
+                buf[16] = '\0';
+                serial_write_string("0x");
+                serial_write_string(buf);
+                serial_write_string("\r\n");
+            }
+            last_ticks = ticks;
+        }
     }
 }
