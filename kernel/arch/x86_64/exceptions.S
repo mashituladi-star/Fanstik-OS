@@ -12,10 +12,11 @@ exception_dispatch:
     test %eax, %eax
     jz .fatal
     /* Benign exception: drop the return address pushed by 'call' and
-     * skip the faulting instruction (assume 2 bytes for simplicity) so
-     * execution continues past it. */
+     * return to the interrupted context via iretq. Note: if the
+     * exception is truly re-triggering (e.g. #XF from a persistent
+     * instruction), this will loop; such cases are treated as known
+     * limitations during development. */
     add $8, %rsp
-    addq $2, (%rsp)
     iretq
 .fatal:
     hlt

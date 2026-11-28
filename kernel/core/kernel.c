@@ -2,6 +2,8 @@
 #include <fanstik/arch/idt.h>
 #include <fanstik/arch/pic.h>
 #include <fanstik/arch/pit.h>
+#include <fanstik/arch/syscall.h>
+#include <fanstik/arch/tss.h>
 #include <fanstik/boot_info.h>
 #include <fanstik/mm/heap.h>
 #include <fanstik/mm/pmm.h>
@@ -31,6 +33,12 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
 
     gdt_init();
     serial_write_string("GDT initialized.\r\n");
+
+    tss_init();
+    serial_write_string("TSS initialized.\r\n");
+
+    syscall_init();
+    serial_write_string("Syscall initialized.\r\n");
 
     idt_init();
     serial_write_string("IDT initialized.\r\n");

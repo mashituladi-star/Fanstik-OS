@@ -7,7 +7,7 @@ HOST_CC ?= cc
 BUILD_DIR := build
 KERNEL_CFLAGS := --target=x86_64-unknown-none-elf -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-builtin -fno-pic -fno-pie -mno-red-zone -mcmodel=small -mno-sse -mno-sse2 -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-mmx -mno-3dnow
 UEFI_CFLAGS := --target=x86_64-pc-win32-coff -std=c11 -Oz -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-builtin -fshort-wchar -mno-red-zone -Iinclude -Iboot/uefi
-KERNEL_OBJECTS := $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel.o $(BUILD_DIR)/boot_info.o $(BUILD_DIR)/serial.o $(BUILD_DIR)/panic.o $(BUILD_DIR)/gdt.o $(BUILD_DIR)/idt.o $(BUILD_DIR)/exceptions.o $(BUILD_DIR)/exceptions_c.o $(BUILD_DIR)/pmm.o $(BUILD_DIR)/vmm.o $(BUILD_DIR)/heap.o $(BUILD_DIR)/pic.o $(BUILD_DIR)/pit.o $(BUILD_DIR)/switch.o $(BUILD_DIR)/sched.o
+KERNEL_OBJECTS := $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel.o $(BUILD_DIR)/boot_info.o $(BUILD_DIR)/serial.o $(BUILD_DIR)/panic.o $(BUILD_DIR)/gdt.o $(BUILD_DIR)/idt.o $(BUILD_DIR)/exceptions.o $(BUILD_DIR)/exceptions_c.o $(BUILD_DIR)/pmm.o $(BUILD_DIR)/vmm.o $(BUILD_DIR)/heap.o $(BUILD_DIR)/pic.o $(BUILD_DIR)/pit.o $(BUILD_DIR)/switch.o $(BUILD_DIR)/sched.o $(BUILD_DIR)/tss.o $(BUILD_DIR)/syscall.o $(BUILD_DIR)/syscall_entry.o
 UEFI_OBJECTS := $(BUILD_DIR)/uefi_main.obj $(BUILD_DIR)/loader.obj $(BUILD_DIR)/elf64.obj $(BUILD_DIR)/serial.obj
 .PHONY: all bootloader kernel test test-esp test-pmm test-vmm test-heap test-irq test-sched run clean check-tools
 all: bootloader kernel
@@ -60,6 +60,12 @@ $(BUILD_DIR)/switch.o: kernel/arch/x86_64/switch.S | $(BUILD_DIR)
 	$(CLANG) --target=x86_64-unknown-none-elf -ffreestanding -fno-pic -c $< -o $@
 $(BUILD_DIR)/sched.o: kernel/sched/sched.c include/fanstik/sched/thread.h include/fanstik/arch/spinlock.h include/fanstik/mm/heap.h | $(BUILD_DIR)
 	$(CLANG) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
+$(BUILD_DIR)/tss.o: kernel/arch/x86_64/tss.c include/fanstik/arch/tss.h | $(BUILD_DIR)
+	$(CLANG) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
+$(BUILD_DIR)/syscall.o: kernel/arch/x86_64/syscall.c include/fanstik/arch/syscall.h include/fanstik/arch/tss.h include/fanstik/sched/thread.h | $(BUILD_DIR)
+	$(CLANG) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
+$(BUILD_DIR)/syscall_entry.o: kernel/arch/x86_64/syscall.S | $(BUILD_DIR)
+	$(CLANG) --target=x86_64-unknown-none-elf -ffreestanding -fno-pic -c $< -o $@
 $(BUILD_DIR)/kernel.elf: $(KERNEL_OBJECTS) linker/kernel.ld
 	$(LD_LLD) -nostdlib -static -z max-page-size=0x1000 -T linker/kernel.ld -o $@ $(KERNEL_OBJECTS)
 kernel: check-tools $(BUILD_DIR)/kernel.elf
