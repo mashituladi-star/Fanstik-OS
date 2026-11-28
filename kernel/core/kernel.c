@@ -12,6 +12,16 @@
 
 void kernel_main(const struct fanstik_boot_info *boot_info)
 {
+    /* Clear any pending x87 FPU exceptions and initialise MXCSR so that
+     * spurious #XF (SIMD floating-point) exceptions from legacy firmware
+     * state do not loop forever. */
+    __asm__ volatile("fnclex");
+    __asm__ volatile("fninit");
+    {
+        uint32_t mxcsr = 0x1F80u; /* mask all SSE exception flags */
+        __asm__ volatile("ldmxcsr %0" : : "m"(mxcsr));
+    }
+
     serial_init();
     serial_write_string("\r\nFanstik-OS kernel entry reached.\r\n");
     if (!fanstik_boot_info_valid(boot_info)) {

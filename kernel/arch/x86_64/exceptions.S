@@ -3,11 +3,21 @@
 .global irq_handler_common
 
 /* Common dispatch for CPU exceptions: RDI = vector, RSI = error_code.
- * All exceptions are fatal at this stage: hlt after handling. */
+ * exception_handler_common returns 1 in EAX if the exception is benign
+ * and execution can resume (iretq), 0 if fatal (hlt). */
 exception_dispatch:
     cli
     cld
     call exception_handler_common
+    test %eax, %eax
+    jz .fatal
+    /* Benign exception: drop the return address pushed by 'call' and
+     * skip the faulting instruction (assume 2 bytes for simplicity) so
+     * execution continues past it. */
+    add $8, %rsp
+    addq $2, (%rsp)
+    iretq
+.fatal:
     hlt
     jmp exception_dispatch
 
