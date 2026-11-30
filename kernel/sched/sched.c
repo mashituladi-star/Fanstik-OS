@@ -36,7 +36,7 @@ static void thread_init_context(struct thread_context *ctx,
     }
 
     ctx->rip = (uint64_t)(uintptr_t)thread_trampoline;
-    ctx->rflags = 0x00000002ull; /* IF = 1, interrupts enabled */
+    ctx->rflags = 0x00000202ull; /* Reserved bit 1 and IF enable interrupts. */
     ctx->rsp = stack_top - sizeof(uint64_t);
 
     /* Place thread_exit as a return address so that when entry() returns,
