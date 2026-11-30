@@ -34,10 +34,8 @@ static uint64_t syscall_exit(uint64_t arg0, uint64_t arg1, uint64_t arg2,
     (void)arg3;
     (void)arg4;
     (void)arg5;
-    struct thread *current = sched_current();
-    if (current != 0 && current->state != THREAD_STATE_TERMINATED) {
-        current->state = THREAD_STATE_TERMINATED;
-        thread_yield();
+    if (sched_current() != 0) {
+        thread_exit();
     }
     return 0;
 }
