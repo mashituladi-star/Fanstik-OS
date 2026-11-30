@@ -1,52 +1,62 @@
 # Текущее состояние Fanstik-OS
 
-Дата обновления: 2026-11-28.
+Дата аудита: 2026-11-30.
 
-## Что реально работает
+Статусы здесь основаны на просмотре исходного кода, документации и конфигурации CI. В рамках этого исправления сборка/запуск в локальном QEMU не выполнялись; результаты runtime ниже не считаются независимо подтверждёнными.
 
-- Сборка PE/COFF UEFI-приложения для x86_64.
-- Сборка freestanding ELF64-ядра с отдельным linker script.
-- Генерация FAT32-образа ESP размером 64 MiB.
-- Стандартный путь съёмной UEFI-загрузки `EFI/BOOT/BOOTX64.EFI`.
-- Чтение `kernel.elf` через UEFI Simple File System Protocol.
-- Проверка базовых ELF64-заголовков, program headers, границ файловых сегментов и исполняемой точки входа.
-- Получение GOP, ACPI RSDP и карты памяти UEFI.
-- Выделение фиксированных сегментов ядра и отдельного стека.
-- Вызов `ExitBootServices` и передача `boot_info` в `RDI`.
-- Ранняя диагностика через COM1.
-- **GDT (Global Descriptor Table): кодовый и сегмент данных для ядра.**
-- **IDT (Interrupt Descriptor Table): все 32 процессорных исключения с обработчиками.**
-- **Обработчики исключений: диагностика и kernel_panic при критической ошибке.**
-- **PMM (физический менеджер памяти): инициализация на основе карты памяти UEFI, выделение/освобождение страниц, отчёт о свободных/задействованных страницах.**
-- **VMM: x86_64 paging и identity mapping первых 4 ГиБ 2-МиБ страницами; точечные 4-КиБ mappings выделяются по необходимости.**
-- **Kernel heap: выделение и освобождение непрерывных страниц через PMM/VMM; allocator пока гранулярный по страницам.**
-- **PIC (8259A): инициализация обоих контроллеров, перенаправление IRQ0-15 на векторы IDT 32-47, маскирование/размаскирование, EOI.**
-- **PIT (8253/8254): системный таймер на канале 0, режим 3 (square wave), настраиваемая частота, счётчик тиков со спинлок-примитивом.**
-- **Spinlock: примитив синхронизации с сохранением/восстановлением флага прерываний (cli/sti), безопасный для обработчиков.**
-- **Планировщик (sched): round-robin с квантом времени, создание потоков ядра (thread_create), добровольное уступание (thread_yield), завершение потока (thread_exit), переключение контекста через switch_threads (assembler).**
-- **TSS (Task State Segment): ядерный стек для входа в ring 0 из ring 3 (syscall, исключения), tss_init() настраивает rsp0.**
-- **Syscall (x86_64 SYSCALL/SYSRET): настройка MSR (STAR, LSTAR, FMASK), включение EFER.SCE, syscall_entry.S ассемблерная точка входа, диспетчер syscall_handler_common, базовые syscalls: SYSCALL_WRITE, SYSCALL_EXIT, SYSCALL_GETPID, SYSCALL_YIELD.**
-- Host-side тесты: структура `boot_info`, ESP-образ, PMM, индексы paging, heap API, PIC/PIT константы и арифметика таймера, API планировщика, константы и API syscall.
-- Smoke-тест загрузки в QEMU с OVMF до раннего цикла ядра.
+## Реализовано в коде
 
-## Что пока не реализовано
+### Загрузчик и сборка
+- UEFI x86_64 приложение PE/COFF.
+- Сборка freestanding ELF64 ядра и linker script.
+- Создание FAT32 ESP и стандартного пути `EFI/BOOT/BOOTX64.EFI`.
+- Чтение `kernel.elf` через UEFI Simple File System.
+- Базовая проверка ELF64 и сегментов, загрузка, GOP/ACPI RSDP, карта памяти, стек.
+- `ExitBootServices` и передача boot-info ядру.
+- COM1 для ранней диагностики.
 
-После инициализации TSS и syscall ядро останавливается при спурюсном #XF (известное ограничение QEMU/OVMF). Пока отсутствуют user mode (переход в ring 3), отдельные адресные пространства процессов, отображение вне раннего identity map первых 4 ГиБ, heap мелких объектов, VFS, драйверы хранения, сеть, графический desktop, установщик и обновления.
+### Ядро и архитектура
+- GDT с kernel code/data descriptor.
+- IDT и stub-код для CPU exceptions 0–31 и IRQ 32–47.
+- Kernel panic и вывод номера exception/error code.
+- PMM с bitmap и allocation/free страниц.
+- Ранний x86_64 VMM: identity map первых 4 GiB 2-MiB страницами; точечные 4-KiB mappings в ограниченном диапазоне.
+- Heap с гранулярностью страниц, не allocator мелких объектов.
+- PIC 8259A и PIT channel 0, базовая частота 100 Hz.
+- Spinlock-примитив.
+- Round-robin scheduler и kernel-thread context-switch код; host tests проверяют API/соглашения, не доказывают реальное переключение в QEMU.
+- TSS структура и rsp0 поле инициализируются, но TSS descriptor и TR не установлены; полноценный вход из Ring 3 не готов.
 
-Известное ограничение: на некоторых конфигурациях QEMU/OVMF процессор генерирует спурюсное #XF (SIMD Floating-Point Exception, вектор 19) до включения прерываний. Ядро обрабатывает его как benign с попыткой resumed через iretq, что может зациклиться на ciertos конфигурациях. Это не влияет на корректность реализации PIC/PIT/IDT/TSS/syscall, подтверждённую хостовыми тестами.
+### Syscall — НЕ активен
+- C handlers/dispatcher для WRITE, EXIT, GETPID, YIELD регистрируются.
+- Hardware SYSCALL MSR setup отключён.
+- Assembly entry не считается готовым безопасным входом из User Mode.
+- GDT не содержит user descriptors; TSS descriptor/TR не установлены; нет per-thread kernel stack switching для syscall.
+- Не реализованы проверка/копирование пользовательских указателей и address spaces.
+- Поэтому syscall API — только подготовленная внутренняя заготовка, не рабочий user/kernel ABI.
 
-Собственные расширения `.vyrka`, `.orveth`, `.sylqen`, `.drazik`, `.qelvar`, `.nethra`, `.aunvek`, `.moryth`, `.kavryn` и `.thavik` пока описаны документально и не являются рабочими бинарными форматами.
+### Тесты
+CI workflow выполняет `make clean all` и `make test`. Host-side tests покрывают boot-info, ESP, PMM, VMM helpers, heap, IRQ helpers, scheduler API и syscall constants/API. Эти тесты не заменяют запуск ядра, hardware interrupt tests, context-switch tests или user-mode tests.
 
-## Проверенные команды
+## Блокирующие/непроверенные проблемы
 
-```sh
-make clean all test
-OVMF_CODE=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
-OVMF_VARS=/usr/share/edk2/x64/OVMF_VARS.4m.fd make run
-```
+1. **#XF (vector 19):** ранее в отчётах отмечено появление SIMD Floating-Point Exception на некоторых QEMU/OVMF конфигурациях. Причина не установлена и не воспроизведена в ходе текущего аудита. Exception handler теперь трактует исключения как фатальные и выводит диагностику; попытка считать #XF harmless и возвращаться через iretq удалена из описаний. Нужен свежий serial log с QEMU, конфигурацией CPU и OVMF, затем анализ FPU/SSE/CR0/CR4/MXCSR и кода до точки fault.
+2. **Runtime scheduler:** есть реализация, но ядро не создаёт демонстрационные threads; timer preemption/context switching не подтверждены runtime.
+3. **Syscall/Ring 3:** не включать hardware entry до подготовки GDT user segments, TSS descriptor/TR, безопасного kernel-stack transition, syscall register ABI, SYSRET validation и user-pointer access checks.
+4. **IRQ/exception assembly:** ABI alignment обработчиков исправлена на этом branch; требуется сборка и QEMU verification.
+5. **Система пока не имеет VFS, storage, network, userspace, GUI, installer или update system.**
 
-Для локального LLVM с нестандартным расположением библиотек может потребоваться `LD_LIBRARY_PATH`.
+## Исправления текущего аудита
 
-## Следующий приоритет
+- Удалён повторный вывод early-init и memory statistics в `kernel/core/kernel.c`.
+- Диагностический hex-вывод kernel переведён в один helper.
+- Исправлена таблица exception names с корректными vector indexes (включая #XF=19 и Security Exception=30).
+- Exception handler больше не содержит ошибочного утверждения о benign #XF/resume; exceptions fatal до реализации recovery.
+- IRQ C handler валидирует диапазон векторов; убрана принудительная `sti` внутри обработчика, чтобы IF восстанавливался через `iretq`.
+- Assembly exception/IRQ call sites выравнивают стек для C ABI.
+- Syscall EXIT теперь вызывает общий thread_exit API, вместо пометки terminated и вызова yield (yield не переключал бы поток с state TERMINATED).
+- Syscall entry/MSR setup явно оставлен выключенным, пока не подготовлены необходимые Ring 3 механизмы; документация перестала заявлять, что SYSCALL/SYSRET уже работает.
 
-Системные вызовы и user mode, затем VFS и драйверы хранения.
+## Рекомендуемый следующий шаг
+
+Воспроизвести и диагностировать #XF в QEMU, приложив serial log, QEMU command line, версию OVMF и CPU model. После устранения runtime blocker добавить kernel-thread test task, подтвердить переключения и timer ticks, затем подготовить GDT/TSS и отдельные address spaces для Ring 3. Не переходить к файловой системе или GUI до надёжного выполнения kernel runtime.
