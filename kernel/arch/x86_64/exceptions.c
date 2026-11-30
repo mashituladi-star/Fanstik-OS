@@ -5,7 +5,40 @@
 #include <fanstik/panic.h>
 #include <fanstik/serial.h>
 
-static const char *exception_names[32] = {\n    "Divide Error",\n    "Debug",\n    "NMI",\n    "Breakpoint",\n    "Overflow",\n    "Bound Range Exceeded",\n    "Invalid Opcode",\n    "Device Not Available",\n    "Double Fault",\n    "Coprocessor Segment Overrun",\n    "Invalid TSS",\n    "Segment Not Present",\n    "Stack Segment Fault",\n    "General Protection Fault",\n    "Page Fault",\n    "Reserved",\n    "x87 Floating-Point Exception",\n    "Alignment Check",\n    "Machine Check",\n    "SIMD Floating-Point Exception",\n    "Virtualization Exception",\n    "Control Protection Exception",\n    "Reserved",\n    "Reserved",\n    "Reserved",\n    "Reserved",\n    "Reserved",\n    "Reserved",\n    "Reserved",\n    "VMM Communication Exception",\n    "Security Exception",\n    "Reserved"\n};
+static const char *exception_names[32] = {
+    "Divide Error",
+    "Debug",
+    "NMI",
+    "Breakpoint",
+    "Overflow",
+    "Bound Range Exceeded",
+    "Invalid Opcode",
+    "Device Not Available",
+    "Double Fault",
+    "Coprocessor Segment Overrun",
+    "Invalid TSS",
+    "Segment Not Present",
+    "Stack Segment Fault",
+    "General Protection Fault",
+    "Page Fault",
+    "Reserved",
+    "x87 Floating-Point Exception",
+    "Alignment Check",
+    "Machine Check",
+    "SIMD Floating-Point Exception",
+    "Virtualization Exception",
+    "Control Protection Exception",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "VMM Communication Exception",
+    "Security Exception",
+    "Reserved"
+};
 
 static void print_hex64(uint64_t value)
 {
