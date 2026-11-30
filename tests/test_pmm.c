@@ -100,17 +100,34 @@ int main(void)
 
         pmm_init_with_bitmap(&info, map_bitmap, sizeof(map_bitmap));
         assert(pmm_is_initialized());
+        void *allocated[31];
+
         assert(pmm_total_pages() == 34u);
         assert(pmm_used_pages() == 3u); /* Page zero plus two reserved pages. */
 
         for (uint64_t i = 0; i < 31u; i++) {
-            assert(pmm_alloc() != 0);
+            allocated[i] = pmm_alloc();
+            assert(allocated[i] != 0);
         }
         assert(pmm_alloc() == 0);
+        assert(pmm_used_pages() == 34u);
         assert(pmm_free_pages() == 0u);
+
+        /* The allocator must ignore attempts to free firmware-reserved pages. */
+        pmm_free((void *)(uintptr_t)(32u * TEST_PAGE_SIZE));
+        assert(pmm_used_pages() == 34u);
+        assert(pmm_free_pages() == 0u);
+
+        for (uint64_t i = 0; i < 31u; i++) {
+            pmm_free(allocated[i]);
+        }
+        assert(pmm_used_pages() == 3u);
+        assert(pmm_free_pages() == 31u);
+
+        /* Reserved pages remain occupied even after all owned pages are freed. */
         pmm_free((void *)(uintptr_t)(32u * TEST_PAGE_SIZE));
         assert(pmm_used_pages() == 3u);
-        assert(pmm_free_pages() == 0u);
+        assert(pmm_free_pages() == 31u);
     }
 
     puts("pmm tests: all checks passed");
