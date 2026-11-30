@@ -4,35 +4,17 @@
 .type switch_threads, @function
 .type thread_trampoline, @function
 
-/* switch_threads(old_ctx, new_ctx)
+/* void switch_threads(old_ctx, new_ctx)
  *
- * Saves the current CPU context into old_ctx and restores new_ctx,
- * then transfers control to new_ctx->rip via ret.
+ * This is a normal System V AMD64 function call. The old context stores:
+ *   0 r15, 8 r14, 16 r13, 24 r12, 32 rbp, 40 rbx,
+ *   48 rflags, 56 resume RIP, 64 caller RSP.
  *
- * Arguments (System V AMD64 ABI):
- *   %rdi = old_ctx  (struct thread_context *) - where to save current state
- *   %rsi = new_ctx  (struct thread_context *) - state to restore
- *
- * Returns in %rax the old_ctx pointer.
- *
- * Context layout (offsets must match struct thread_context in thread.h):
- *   0  r15
- *   8  r14
- *   16 r13
- *   24 r12
- *   32 rbp
- *   40 rbx
- *   48 rflags
- *   56 rip
- *   64 rsp
- *
- * The new thread's entry point (thread_trampoline) reads its entry
- * function and argument from %r15 and %r14 respectively, which are
- * restored from the new context by this routine.
+ * The saved RSP points to the caller's stack immediately after the CALL
+ * return address. Resumption is a JMP to that return address, so the C
+ * function appears to return normally when this thread is scheduled again.
  */
-
 switch_threads:
-    /* --- Save old context into %rdi (old_ctx) --- */
     movq %r15, 0(%rdi)
     movq %r14, 8(%rdi)
     movq %r13, 16(%rdi)
@@ -42,59 +24,46 @@ switch_threads:
 
     pushfq
     popq %rax
-    movq %rax, 48(%rdi)        /* rflags */
+    movq %rax, 48(%rdi)
 
-    /* RIP = return address to the caller of switch_threads in the old
-     * thread, so switching back resumes right after the call. */
-    movq 8(%rsp), %rax
-    movq %rax, 56(%rdi)        /* rip */
+    movq (%rsp), %rax
+    movq %rax, 56(%rdi)
+    leaq 8(%rsp), %rax
+    movq %rax, 64(%rdi)
 
-    movq %rsp, 64(%rdi)        /* rsp */
+    /* R10 is caller-saved and is used only as a temporary context pointer. */
+    movq %rsi, %r10
+    movq 0(%r10), %r15
+    movq 8(%r10), %r14
+    movq 16(%r10), %r13
+    movq 24(%r10), %r12
+    movq 32(%r10), %rbp
+    movq 40(%r10), %rbx
 
-    /* --- Restore new context from %rsi (new_ctx) --- */
-    movq %rsi, %rdi            /* %rdi = new_ctx for the loads below */
+    movq 56(%r10), %r11
+    movq 48(%r10), %rax
+    movq 64(%r10), %rsp
 
-    movq 0(%rdi), %r15         /* entry (passed to trampoline) */
-    movq 8(%rdi), %r14         /* arg  (passed to trampoline) */
-    movq 16(%rdi), %r13
-    movq 24(%rdi), %r12
-    movq 32(%rdi), %rbp
-    movq 40(%rdi), %rbx
-    movq 48(%rdi), %rax
+    /* Restore IF only after the target stack and registers are in place. */
     pushq %rax
-    popfq                      /* rflags (restores IF) */
-
-    /* Switch stack pointer to the new thread's kernel stack. */
-    movq 64(%rdi), %rsp
-
-    /* Push new_ctx->rip onto the new stack so that 'ret' transfers
-     * control to the new thread's resume point. */
-    movq 56(%rdi), %rax        /* new_ctx->rip */
-    pushq %rax
-    ret
+    popfq
+    jmp *%r11
 
 .size switch_threads, . - switch_threads
 
-/* thread_trampoline
- *
- * First function executed on a newly created thread's stack.
- * Entry function is in %r15, argument in %r14 (restored from the
- * thread context by switch_threads).
- *
- * Calls entry(arg), then thread_exit() when entry returns.
- * Does not return.
+/* A new thread starts with RSP % 16 == 8, as required by the AMD64 ABI.
+ * Align RSP before each CALL. R15 carries entry and R14 carries arg.
  */
-
 thread_trampoline:
-    /* %r15 = entry, %r14 = arg */
-    movq %r15, %rdi            /* entry -> %rdi (first arg) */
-    movq %r14, %rsi            /* arg   -> %rsi (second arg) */
-    call *%rdi                 /* call entry(arg) */
-
-    /* Entry returned: terminate the thread. */
+    movq %r15, %rax
+    movq %r14, %rdi
+    subq $8, %rsp
+    call *%rax
     call thread_exit
 
+.Lthread_trampoline_halt:
+    cli
     hlt
-    jmp thread_trampoline
+    jmp .Lthread_trampoline_halt
 
 .size thread_trampoline, . - thread_trampoline
