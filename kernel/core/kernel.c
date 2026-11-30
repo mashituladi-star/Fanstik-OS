@@ -12,17 +12,23 @@
 #include <fanstik/sched/thread.h>
 #include <fanstik/serial.h>
 
+static void print_hex64(uint64_t value)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    char buf[17];
+    for (int i = 0; i < 16; i++) {
+        buf[15 - i] = hex[(value >> (i * 4)) & 0xFu];
+    }
+    buf[16] = '\0';
+    serial_write_string(buf);
+}
+
 void kernel_main(const struct fanstik_boot_info *boot_info)
 {
-    /* --- FPU initialisation to avoid spurious #XF exceptions ---
-     * CR0:  clear EM (bit 2) so FPU instructions are not trapped,
-     *       clear TS (bit 3) via clts.
-     * CR4:  clear OSFXSR (bit 9) and OSXMMEXCPT (bit 10) to disable
-     *       SSE at hardware level. Kernel is compiled with -mno-sse,
-     *       so no SSE instructions are ever executed.
-     *       ldmxcsr is skipped because it is itself an SSE instruction
-     *       and would #UD with OSFXSR=0. */
-    __asm__ volatile("clts");                 /* clear CR0.TS */
+    /* Keep the early kernel free of compiler-generated SIMD instructions.
+     * Clear CR0.EM and CR0.TS, and disable OS support for SSE exceptions.
+     * Full FPU/SSE state management must be implemented before userspace. */
+    __asm__ volatile("clts");
     __asm__ volatile("mov %%cr0, %%rax; andq $0xFFFFFFFFFFFFFFFB, %%rax; mov %%rax, %%cr0" ::: "rax");
     __asm__ volatile("mov %%cr4, %%rax; andq $0xFFFFFFFFFFFFF9FF, %%rax; mov %%rax, %%cr4" ::: "rax");
 
@@ -37,10 +43,10 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
     serial_write_string("GDT initialized.\r\n");
 
     tss_init();
-    serial_write_string("TSS initialized.\r\n");
+    serial_write_string("TSS structure initialized (descriptor/TR loading pending).\r\n");
 
     syscall_init();
-    serial_write_string("Syscall initialized.\r\n");
+    serial_write_string("Syscall handlers registered; hardware entry remains disabled.\r\n");
 
     idt_init();
     serial_write_string("IDT initialized.\r\n");
@@ -59,74 +65,21 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
 
     uint64_t timer_hz = pit_init(100ull);
     serial_write_string("PIT initialized at ");
-    {
-        char buf[24];
-        static const char hex[] = "0123456789ABCDEF";
-        uint64_t val = timer_hz;
-        for (int i = 0; i < 16; i++) {
-            buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
-        }
-        buf[16] = '\0';
-        serial_write_string("0x");
-        serial_write_string(buf);
-        serial_write_string(" Hz\r\n");
-    }
+    print_hex64(timer_hz);
+    serial_write_string(" Hz (hex).\r\n");
 
     sched_init();
-    serial_write_string("Scheduler initialised.\r\n");
+    serial_write_string("Scheduler initialized.\r\n");
 
     /* Enable the timer IRQ (IRQ0 = vector 32). */
     pic_unmask_irq(0);
 
     serial_write_string("Early kernel initialization complete.\r\n");
-
-    /* Report memory stats. */
     serial_write_string("Total pages: ");
-    {
-        char buf[24];
-        static const char hex[] = "0123456789ABCDEF";
-        uint64_t val = pmm_total_pages();
-        for (int i = 0; i < 16; i++) {
-            buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
-        }
-        buf[16] = '\0';
-        serial_write_string("0x");
-        serial_write_string(buf);
-        serial_write_string("\r\nFree pages: ");
-        val = pmm_free_pages();
-        for (int i = 0; i < 16; i++) {
-            buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
-        }
-        buf[16] = '\0';
-        serial_write_string("0x");
-        serial_write_string(buf);
-        serial_write_string("\r\n");
-    }
-
-    serial_write_string("Early kernel initialization complete.\r\n");
-
-    /* Report memory stats. */
-    serial_write_string("Total pages: ");
-    {
-        char buf[24];
-        static const char hex[] = "0123456789ABCDEF";
-        uint64_t val = pmm_total_pages();
-        for (int i = 0; i < 16; i++) {
-            buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
-        }
-        buf[16] = '\0';
-        serial_write_string("0x");
-        serial_write_string(buf);
-        serial_write_string("\r\nFree pages: ");
-        val = pmm_free_pages();
-        for (int i = 0; i < 16; i++) {
-            buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
-        }
-        buf[16] = '\0';
-        serial_write_string("0x");
-        serial_write_string(buf);
-        serial_write_string("\r\n");
-    }
+    print_hex64(pmm_total_pages());
+    serial_write_string("\r\nFree pages: ");
+    print_hex64(pmm_free_pages());
+    serial_write_string("\r\n");
 
     /* Enable interrupts and start the scheduler (does not return). */
     __asm__ volatile("sti");
@@ -134,7 +87,6 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
 
     sched_start();
 
-    /* Unreachable. */
     for (;;) {
         __asm__ volatile("hlt");
     }
