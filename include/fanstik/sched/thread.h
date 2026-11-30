@@ -56,6 +56,9 @@ int thread_create(thread_entry_t entry, void *arg, uint8_t priority);
 /* Yield the CPU voluntarily from the current thread. */
 void thread_yield(void);
 
+/* Terminate the current kernel thread and schedule another runnable thread. */
+void thread_exit(void);
+
 /* Scheduler entry point called from the timer IRQ handler. */
 void sched_tick(void);
 
