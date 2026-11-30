@@ -6,33 +6,38 @@
 #include <fanstik/serial.h>
 
 static const char *exception_names[32] = {
-    "Divide Error",
-    "Debug",
-    "NMI",
-    "Breakpoint",
-    "Overflow",
-    "Bound Range Exceeded",
-    "Invalid Opcode",
-    "Device Not Available",
-    "Double Fault",
-    "Coprocessor Segment Overrun",
-    "Invalid TSS",
-    "Segment Not Present",
-    "Stack Segment Fault",
-    "General Protection Fault",
-    "Page Fault",
-    "Reserved",
-    "x87 Floating-Point Exception",
-    "Alignment Check",
-    "Machine Check",
-    "SIMD Floating-Point Exception",
-    "Virtualization Exception",
-    "Reserved",
-    "Reserved",
-    "Reserved",
-    "Reserved",
-    "Security Exception",
-    "Reserved",
+    [0] = "Divide Error",
+    [1] = "Debug",
+    [2] = "NMI",
+    [3] = "Breakpoint",
+    [4] = "Overflow",
+    [5] = "Bound Range Exceeded",
+    [6] = "Invalid Opcode",
+    [7] = "Device Not Available",
+    [8] = "Double Fault",
+    [9] = "Coprocessor Segment Overrun",
+    [10] = "Invalid TSS",
+    [11] = "Segment Not Present",
+    [12] = "Stack Segment Fault",
+    [13] = "General Protection Fault",
+    [14] = "Page Fault",
+    [15] = "Reserved",
+    [16] = "x87 Floating-Point Exception",
+    [17] = "Alignment Check",
+    [18] = "Machine Check",
+    [19] = "SIMD Floating-Point Exception",
+    [20] = "Virtualization Exception",
+    [21] = "Control Protection Exception",
+    [22] = "Reserved",
+    [23] = "Reserved",
+    [24] = "Reserved",
+    [25] = "Reserved",
+    [26] = "Reserved",
+    [27] = "Reserved",
+    [28] = "Hypervisor Injection Exception",
+    [29] = "VMM Communication Exception",
+    [30] = "Security Exception",
+    [31] = "Reserved",
 };
 
 static void print_hex64(uint64_t value)
@@ -48,47 +53,41 @@ static void print_hex64(uint64_t value)
     serial_write_string(buf);
 }
 
-/* Common handler for IRQ vectors 32-47. Acknowledges the PIC, accounts
- * timer ticks for IRQ0, then returns to interrupted code via iretq. */
+/* IRQ handler: acknowledge the PIC and account for timer ticks. */
 void irq_handler_common(uint8_t vector)
 {
-    uint8_t irq = (uint8_t)(vector - PIC_IRQ_BASE);
+    if (vector < PIC_IRQ_BASE || vector >= PIC_IRQ_BASE + 16u) {
+        return;
+    }
 
+    uint8_t irq = (uint8_t)(vector - PIC_IRQ_BASE);
     if (irq == 0u) {
         pit_ticks++;
         sched_tick();
     }
 
     pic_eoi(irq);
-
-    /* Unmask interrupts so nested interrupts can occur. The interrupted
-     * context will restore its own flags on iretq. */
-    __asm__ volatile("sti");
 }
 
-/* Common handler for CPU exceptions (vectors 0-31).
- * All exceptions are fatal at this stage (kernel_panic does not return). */
+/* CPU exceptions are fatal until recovery and fault-context handling exist.
+ * In particular, #XF is not assumed to be harmless or automatically resumed. */
 void exception_handler_common(uint8_t vector, uint64_t error_code)
 {
     __asm__ volatile("cli");
     serial_write_string("\r\n[FANSTIK EXCEPTION] ");
-    if (vector < 32u) {
-        serial_write_string(exception_names[vector]);
-    } else {
-        serial_write_string("Unknown");
-    }
+    serial_write_string((vector < 32u && exception_names[vector] != 0)
+                            ? exception_names[vector]
+                            : "Unknown");
     serial_write_string(" (vector ");
-    serial_write_string("0x");
     print_hex64((uint64_t)vector);
     serial_write_string(")");
     if (vector == 8u || vector == 10u || vector == 11u || vector == 12u ||
         vector == 13u || vector == 14u || vector == 17u || vector == 20u ||
-        vector == 30u) {
-        serial_write_string(", error code: 0x");
+        vector == 21u || vector == 29u || vector == 30u) {
+        serial_write_string(", error code: ");
         print_hex64(error_code);
     }
     serial_write_string("\r\n");
 
     kernel_panic("unhandled CPU exception");
-    /* Unreachable. */
 }

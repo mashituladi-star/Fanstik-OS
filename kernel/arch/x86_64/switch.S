@@ -60,17 +60,14 @@ switch_threads:
     movq 24(%rdi), %r12
     movq 32(%rdi), %rbp
     movq 40(%rdi), %rbx
-    movq 48(%rdi), %rax
-    pushq %rax
-    popfq                      /* rflags (restores IF) */
+    movq 48(%rdi), %rax        /* Save target RFLAGS temporarily. */
 
-    /* Switch stack pointer to the new thread's kernel stack. */
+    /* Switch stacks and place the return target before enabling IF. */
     movq 64(%rdi), %rsp
-
-    /* Push new_ctx->rip onto the new stack so that 'ret' transfers
-     * control to the new thread's resume point. */
-    movq 56(%rdi), %rax        /* new_ctx->rip */
+    movq 56(%rdi), %rdi        /* new_ctx->rip */
+    pushq %rdi
     pushq %rax
+    popfq                      /* Restore flags only after new stack is ready. */
     ret
 
 .size switch_threads, . - switch_threads
@@ -86,12 +83,17 @@ switch_threads:
  */
 
 thread_trampoline:
-    /* %r15 = entry, %r14 = arg */
-    movq %r15, %rdi            /* entry -> %rdi (first arg) */
-    movq %r14, %rsi            /* arg   -> %rsi (second arg) */
-    call *%rdi                 /* call entry(arg) */
+    /* %r15 = entry function, %r14 = its single argument. */
+    movq %r15, %rax
+    movq %r14, %rdi
+    /* SysV ABI requires RSP 16-byte aligned immediately before CALL.
+     * The trampoline starts with RSP mod 16 == 8, so adjust it. */
+    subq $8, %rsp
+    call *%rax
+    addq $8, %rsp
 
     /* Entry returned: terminate the thread. */
+    subq $8, %rsp
     call thread_exit
 
     hlt
