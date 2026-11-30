@@ -43,13 +43,26 @@ static void scheduler_selftest_timer_worker(void *arg)
     uint64_t start_ticks;
     (void)arg;
 
+    serial_write_string("[sched-test] timer worker started.\\r\\n");
     start_ticks = pit_ticks_read();
-    while ((pit_ticks_read() - start_ticks) <
-           (THREAD_TIME_SLICE_TICKS + 2u)) {
-        __asm__ volatile("pause");
+    {
+        uint64_t spin_budget = 100000000ull;
+        while ((pit_ticks_read() - start_ticks) <
+                   (THREAD_TIME_SLICE_TICKS + 2u) &&
+               spin_budget != 0u) {
+            __asm__ volatile("pause");
+            spin_budget--;
+        }
     }
 
-    /* The peer has exited; yielding with one runnable thread must be safe. */
+    if ((pit_ticks_read() - start_ticks) <
+        (THREAD_TIME_SLICE_TICKS + 2u)) {
+        kernel_panic("PIT ticks did not advance during scheduler self-test");
+    }
+
+    /* The peer should have run only after timer preemption. Once it exits,
+     * yielding with a single runnable thread must remain safe.
+     */
     thread_yield();
     serial_write_string("[sched-test] timer-preempted worker resumed.\r\n");
 }

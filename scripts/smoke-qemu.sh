@@ -80,6 +80,7 @@ for expected in \
     "PMM initialized." \
     "VMM initialized." \
     "[sched-test] timer preemption test armed." \
+    "[sched-test] timer worker started." \
     "[sched-test] peer ran after timer preemption." \
     "[sched-test] timer-preempted worker resumed."
 do
