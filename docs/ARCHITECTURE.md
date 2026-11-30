@@ -1,61 +1,61 @@
-# Обзор архитектуры
+# Обзор архитектуры Fanstik-OS
 
-## Основные ограничения и решения
+## Целевые ограничения
 
-Fanstik-OS разрабатывается для компьютеров x86_64, загружаемых через UEFI. Legacy BIOS не поддерживается и не входит в планы. Операционная система реализуется самостоятельно: проект не использует ядро Linux и не наследует пользовательскую среду Linux.
+- Архитектура: x86_64.
+- Firmware: UEFI; Legacy BIOS не поддерживается.
+- Системное ядро: собственное, freestanding C и Assembly; не Linux и не fork.
+- Документация: русский язык. Код и системные технические обозначения преимущественно английские.
 
-Системный код пишется на C и Assembly в freestanding-режиме. Вспомогательные инструменты разработки и CI могут использовать shell и YAML.
+## UEFI boot flow
 
-## Язык проекта и язык документации
+`boot/uefi/` содержит UEFI PE/COFF приложение. Загрузчик открывает `kernel.elf` на ESP через Simple File System, валидирует ELF64 headers/segments, загружает сегменты по адресам линковки, собирает boot-info с GOP, ACPI RSDP и memory map, выделяет kernel stack, вызывает `ExitBootServices` и передаёт управление ядру. Съёмный носитель использует стандартный `EFI/BOOT/BOOTX64.EFI`.
 
-Исходный код, имена файлов и каталогов, идентификаторы, комментарии в исходниках, сообщения загрузчика и ядра, системный интерфейс и технические обозначения проекта — на английском языке.
+Загрузчик и ядро — отдельные артефакты сборки; их ABI описан в `include/fanstik/boot_info.h`.
 
-Вся документация, включая этот документ, README, инструкции, архитектурные описания и дорожную карту, ведётся на русском языке. Названия API, инструкций процессора, регистров и форматов сохраняются на английском, если перевод может привести к неоднозначности.
+## Kernel initialization
 
-## Приложение UEFI
+`kernel/core/kernel.c` выполняет раннюю инициализацию в порядке: serial diagnostics → boot-info validation → GDT → TSS data structure → syscall handler registration (hardware entry disabled) → IDT → PMM → VMM → heap → PIC → PIT → scheduler → IRQ enable → scheduler start.
 
-Каталог `boot/uefi` содержит приложение UEFI x86_64 в формате PE/COFF. Прошивка передаёт управление функции `efi_main`, предоставляя дескриптор приложения и системную таблицу.
+Kernel код собирается freestanding, без hosted C runtime. Компиляция отключает SIMD-инструкции; CR0/CR4 на раннем этапе настроены с ограниченной FPU/SSE поддержкой. Это временная политика до явной реализации сохранения FPU/SSE state и управления MXCSR. Reported #XF remains unresolved; исключения фатальны.
 
-UEFI-приложение проверяет консоль, находит `kernel.elf` через Simple File System Protocol, проверяет ELF64 и загружает фиксированные `PT_LOAD`-сегменты по адресам линковки. До перехода к ядру загрузчик получает GOP, ACPI RSDP и финальную карту памяти, выделяет стек, вызывает `ExitBootServices` и передаёт указатель `boot_info` в `RDI`. Поддерживаются стандартный путь `EFI/BOOT/BOOTX64.EFI` и корневой `\kernel.elf` на ESP.
+## CPU/interrupt layer
 
-## Образ ядра
+- GDT: сейчас настроены только kernel code/data descriptors. User segments пока отсутствуют.
+- IDT: stubs для vectors 0–31 и IRQ vectors 32–47.
+- CPU exceptions: диагностируются и приводят к kernel panic; recovery/resume не реализовано.
+- PIC: legacy 8259A с IRQ remap и EOI.
+- PIT: channel 0, nominal 100 Hz; runtime tick measurement требует подтверждения.
+- IRQ handler сохраняет регистры, выравнивает stack перед C, вызывает handler, восстанавливает state и возвращается через `iretq`. IF не включается принудительно в C handler.
+- Spinlock: early synchronization primitive; полноценные SMP semantics/локальный APIC ещё не реализованы.
 
-Каталог `kernel/` собирается в freestanding-образ ELF64, связанный по адресу `0x00200000`. Это начальная схема загрузки с идентичным отображением адресов. Сценарий компоновки разделяет исполняемые и доступные для записи сегменты.
+## Memory
 
-Будущий загрузчик должен подготовить корректный стек, передать указатель на boot-info в регистре `RDI` и обеспечить отображение ядра по адресам, заданным при компоновке, прежде чем перейти к `_start`.
+- PMM: bitmap-based физические страницы, основываясь на UEFI memory map.
+- VMM: раннее identity mapping первых 4 GiB 2-MiB страниц; 4-KiB mappings доступны только в раннем диапазоне и не являются полноценной policy для процессов.
+- Heap: page-granular allocations; small-object allocator отсутствует.
+- Нет изоляции адресных пространств процессов, user mappings, полноценной memory protection policy или SMP-safe allocator.
 
-## ABI загрузочной информации
+## Scheduler
 
-Файл `include/fanstik/boot_info.h` определяет версионируемую структуру данных для будущей передачи информации от UEFI-загрузчика ядру.
+Round-robin kernel-thread scheduler, thread control blocks, ready queue, context switching через Assembly, yield/exit и timer tick preemption code. Реальная работа в QEMU не подтверждена; текущий kernel_main не создаёт демонстрационные worker threads, поэтому scheduler может перейти в idle. Host tests проверяют только API/helper behavior, а не CPU context switch.
 
-До появления собственной политики виртуальной памяти адреса в этой структуре считаются физическими. Нельзя менять порядок существующих полей без увеличения версии структуры или документированного плана совместимости.
+## Syscalls и TSS
 
-## Собственные типы файлов Fanstik
+Syscall handler registration/dispatch code присутствует, но hardware SYSCALL/SYSRET MSR setup отключён. Assembly entry не готов к безопасному переходу из User Mode. Текущая GDT не имеет user descriptors; TSS descriptor/TR не загружены, а kernel stack switching на per-thread stack не завершено. User-pointer validation, process address spaces, SYSRET validation и Ring 3 отсутствуют. Не включать syscall entry до выполнения этих требований.
 
-Fanstik-OS использует придуманные имена расширений без буквенных сокращений с приставкой бренда. .vyrka — приложения, .orveth — ядро, .sylqen — модули, .drazik — драйверы, .qelvar — пакеты, .nethra — манифесты служб, .aunvek — конфигурации, .moryth — контейнеры ресурсов, .kavryn — образы дисков, .thavik — сценарии.
+TSS структура и RSP0 storage — ранняя заготовка, не полноценная активная TSS.
 
-Для бинарных форматов будут определены внутренние сигнатуры, версии, архитектура, ABI, таблицы сегментов и проверки целостности. Точный двоичный layout будет определён отдельной спецификацией до реализации загрузчиков.
+## Остальные подсистемы — план
 
-Начальный UEFI-файл сохраняет стандартное расширение .EFI и путь EFI/BOOT/BOOTX64.EFI, поскольку это точка входа UEFI-прошивки. На текущем этапе ядро по-прежнему собирается в kernel.elf; собственный тип .orveth пока является спецификацией, а не работающим загрузочным форматом.
+- Storage drivers, block layer, VFS, filesystem: отсутствуют.
+- Userspace/init/shell: отсутствуют.
+- Networking, DHCP, TCP/IP, DNS, internet access: отсутствуют.
+- Framebuffer renderer, input stack, window manager, desktop: отсутствуют.
+- Live environment, installer, package manager, update/recovery: отсутствуют.
 
-Полный перечень типов, правила проверки и статус реализации приведены в [спецификации](FILE_FORMATS.md).
+Собственные расширения Fanstik (.vyrka, .orveth, .sylqen, .drazik, .qelvar, .nethra, .aunvek, .moryth, .kavryn, .thavik) пока документированы как концепция; рабочие бинарные форматы не созданы.
 
-## Ранняя диагностика
+## Проверки и критерии статуса
 
-Драйвер последовательного порта ядра использует COM1 с базовым адресом ввода-вывода `0x3F8`. Ожидание готовности передатчика ограничено по числу попыток, чтобы избежать бесконечного зависания.
-
-Вывод через последовательный порт предназначен для журналов QEMU и ранней диагностики на реальном оборудовании.
-
-## Границы подсистем
-
-- `arch/x86_64`: GDT, IDT, обработчики исключений, точка входа ядра (реализовано); TSS для переключения стека при входе в ring 0 (реализовано); SYSCALL/SYSRET интерфейс (реализовано).
-- `mm`: PMM (реализовано), ранний x86_64 paging с identity map 4 ГиБ и 2-МиБ pages (реализовано), page-granular kernel heap (реализовано); отдельные адресные пространства и heap мелких объектов — будущая работа.
-- `interrupts`: IDT (реализовано), PIC 8259A (реализовано), PIT системный таймер (реализовано), spinlock (реализовано); обработчики IRQ 32-47 зарегистрированы в IDT.
-- `scheduler`: потоки, очереди готовых задач, переключение контекста (реализовано: round-robin, thread_create/yield/exit, switch_threads).
-- `syscall`: ABI системных вызовов с SYSCALL/SYSRET, диспетчер, базовые syscalls (write, exit, getpid, yield) (реализовано); переход в пользовательский режим (ring 3) — будущая работа.
-- `drivers`: консоль (серийный порт, реализовано), накопители, устройства ввода, перечисление PCI и таймеры (планируются).
-- `fs`: VFS и начальная файловая система в памяти (планируются).
-- `userspace`: процесс init, командная оболочка и системные утилиты (планируются).
-- `graphics`: сначала консоль на framebuffer, позднее композитор и оконная система (планируются).
-
-Реализовано помечено соответствующим образом; всё остальное — на будущих этапах.
+Host-side tests и CI подтверждают сборку отдельных компонентов и тестируемых helper функций, но не полноценный runtime ядра. Любое заявление о runtime, hardware support или end-to-end feature должно подтверждаться воспроизводимым QEMU/устройственным тестом и логом.
