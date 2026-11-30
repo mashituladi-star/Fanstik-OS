@@ -32,7 +32,9 @@
 #define CR4_PAE (1ull << 5)
 
 /* IA32_EFER MSR */
-#define MSR_IA32_EFER 0xC0000080
+#ifndef MSR_IA32_EFER
+#define MSR_IA32_EFER 0xC0000080u
+#endif
 #define EFER_LME (1ull << 8)
 #define EFER_NXE (1ull << 11)
 

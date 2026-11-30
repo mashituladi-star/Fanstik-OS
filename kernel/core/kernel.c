@@ -12,19 +12,71 @@
 #include <fanstik/sched/thread.h>
 #include <fanstik/serial.h>
 
+#include <stdint.h>
+
+static void cpu_fpu_init(void)
+{
+    uint64_t cr0;
+    uint64_t cr4;
+    const uint32_t default_mxcsr = 0x1F80u;
+
+    __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+    cr0 &= ~((1ull << 2) | (1ull << 3)); /* Clear EM and TS. */
+    cr0 |= (1ull << 1) | (1ull << 5);   /* Set MP and NE. */
+    __asm__ volatile("mov %0, %%cr0" : : "r"(cr0) : "memory");
+
+    __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+    cr4 |= (1ull << 9) | (1ull << 10); /* OSFXSR and OSXMMEXCPT. */
+    __asm__ volatile("mov %0, %%cr4" : : "r"(cr4) : "memory");
+
+    /* Reset x87 and mask/clear SSE exceptions. Kernel C is built with
+     * -mno-sse/-mno-mmx and must not use floating point until per-thread
+     * FPU/SSE context management is implemented.
+     */
+    __asm__ volatile("fninit");
+    __asm__ volatile("ldmxcsr %0" : : "m"(default_mxcsr));
+}
+
+#ifdef FANSTIK_ENABLE_SCHED_SELFTEST
+static void scheduler_selftest_timer_worker(void *arg)
+{
+    uint64_t start_ticks;
+    (void)arg;
+
+    serial_write_string("[sched-test] timer worker started.\\r\\n");
+    start_ticks = pit_ticks_read();
+    {
+        uint64_t spin_budget = 100000000ull;
+        while ((pit_ticks_read() - start_ticks) <
+                   (THREAD_TIME_SLICE_TICKS + 2u) &&
+               spin_budget != 0u) {
+            __asm__ volatile("pause");
+            spin_budget--;
+        }
+    }
+
+    if ((pit_ticks_read() - start_ticks) <
+        (THREAD_TIME_SLICE_TICKS + 2u)) {
+        kernel_panic("PIT ticks did not advance during scheduler self-test");
+    }
+
+    /* The peer should have run only after timer preemption. Once it exits,
+     * yielding with a single runnable thread must remain safe.
+     */
+    thread_yield();
+    serial_write_string("[sched-test] timer-preempted worker resumed.\r\n");
+}
+
+static void scheduler_selftest_peer(void *arg)
+{
+    (void)arg;
+    serial_write_string("[sched-test] peer ran after timer preemption.\r\n");
+}
+#endif
+
 void kernel_main(const struct fanstik_boot_info *boot_info)
 {
-    /* --- FPU initialisation to avoid spurious #XF exceptions ---
-     * CR0:  clear EM (bit 2) so FPU instructions are not trapped,
-     *       clear TS (bit 3) via clts.
-     * CR4:  clear OSFXSR (bit 9) and OSXMMEXCPT (bit 10) to disable
-     *       SSE at hardware level. Kernel is compiled with -mno-sse,
-     *       so no SSE instructions are ever executed.
-     *       ldmxcsr is skipped because it is itself an SSE instruction
-     *       and would #UD with OSFXSR=0. */
-    __asm__ volatile("clts");                 /* clear CR0.TS */
-    __asm__ volatile("mov %%cr0, %%rax; andq $0xFFFFFFFFFFFFFFFB, %%rax; mov %%rax, %%cr0" ::: "rax");
-    __asm__ volatile("mov %%cr4, %%rax; andq $0xFFFFFFFFFFFFF9FF, %%rax; mov %%rax, %%cr4" ::: "rax");
+    cpu_fpu_init();
 
     serial_init();
     serial_write_string("\r\nFanstik-OS kernel entry reached.\r\n");
@@ -37,15 +89,17 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
     serial_write_string("GDT initialized.\r\n");
 
     tss_init();
-    serial_write_string("TSS initialized.\r\n");
+    serial_write_string("TSS descriptor loaded.\r\n");
 
+    /* Kernel-side handler table only. Hardware SYSCALL remains disabled. */
     syscall_init();
-    serial_write_string("Syscall initialized.\r\n");
-
     idt_init();
     serial_write_string("IDT initialized.\r\n");
 
     pmm_init(boot_info);
+    if (!pmm_is_initialized()) {
+        kernel_panic("Physical memory manager initialization failed");
+    }
     serial_write_string("PMM initialized.\r\n");
 
     vmm_init();
@@ -55,86 +109,62 @@ void kernel_main(const struct fanstik_boot_info *boot_info)
     serial_write_string("Heap initialized.\r\n");
 
     pic_init();
-    serial_write_string("PIC initialized.\r\n");
-
-    uint64_t timer_hz = pit_init(100ull);
-    serial_write_string("PIT initialized at ");
     {
-        char buf[24];
+        uint64_t timer_hz = pit_init(100ull);
+        char buffer[24];
         static const char hex[] = "0123456789ABCDEF";
-        uint64_t val = timer_hz;
+        uint64_t value = timer_hz;
+
         for (int i = 0; i < 16; i++) {
-            buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
+            buffer[15 - i] = hex[(value >> (i * 4)) & 0xFu];
         }
-        buf[16] = '\0';
-        serial_write_string("0x");
-        serial_write_string(buf);
+        buffer[16] = '\0';
+        serial_write_string("PIT initialized at 0x");
+        serial_write_string(buffer);
         serial_write_string(" Hz\r\n");
     }
 
     sched_init();
-    serial_write_string("Scheduler initialised.\r\n");
-
-    /* Enable the timer IRQ (IRQ0 = vector 32). */
-    pic_unmask_irq(0);
+#ifdef FANSTIK_ENABLE_SCHED_SELFTEST
+    if (thread_create(scheduler_selftest_timer_worker, 0, 0u) < 0 ||
+        thread_create(scheduler_selftest_peer, 0, 0u) < 0) {
+        kernel_panic("Scheduler self-test thread creation failed");
+    }
+    serial_write_string("[sched-test] timer preemption test armed.\r\n");
+#endif
 
     serial_write_string("Early kernel initialization complete.\r\n");
-
-    /* Report memory stats. */
-    serial_write_string("Total pages: ");
     {
-        char buf[24];
+        char buffer[24];
         static const char hex[] = "0123456789ABCDEF";
-        uint64_t val = pmm_total_pages();
+        uint64_t value = pmm_total_pages();
+
         for (int i = 0; i < 16; i++) {
-            buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
+            buffer[15 - i] = hex[(value >> (i * 4)) & 0xFu];
         }
-        buf[16] = '\0';
-        serial_write_string("0x");
-        serial_write_string(buf);
-        serial_write_string("\r\nFree pages: ");
-        val = pmm_free_pages();
+        buffer[16] = '\0';
+        serial_write_string("Total pages: 0x");
+        serial_write_string(buffer);
+        serial_write_string("\r\n");
+
+        value = pmm_free_pages();
         for (int i = 0; i < 16; i++) {
-            buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
+            buffer[15 - i] = hex[(value >> (i * 4)) & 0xFu];
         }
-        buf[16] = '\0';
-        serial_write_string("0x");
-        serial_write_string(buf);
+        buffer[16] = '\0';
+        serial_write_string("Free pages: 0x");
+        serial_write_string(buffer);
         serial_write_string("\r\n");
     }
 
-    serial_write_string("Early kernel initialization complete.\r\n");
-
-    /* Report memory stats. */
-    serial_write_string("Total pages: ");
-    {
-        char buf[24];
-        static const char hex[] = "0123456789ABCDEF";
-        uint64_t val = pmm_total_pages();
-        for (int i = 0; i < 16; i++) {
-            buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
-        }
-        buf[16] = '\0';
-        serial_write_string("0x");
-        serial_write_string(buf);
-        serial_write_string("\r\nFree pages: ");
-        val = pmm_free_pages();
-        for (int i = 0; i < 16; i++) {
-            buf[15 - i] = hex[(val >> (i * 4)) & 0xF];
-        }
-        buf[16] = '\0';
-        serial_write_string("0x");
-        serial_write_string(buf);
-        serial_write_string("\r\n");
-    }
-
-    /* Enable interrupts and start the scheduler (does not return). */
-    __asm__ volatile("sti");
-    serial_write_string("Interrupts enabled. Starting scheduler...\r\n");
+    /* Keep IF clear until sched_start installs a valid thread stack.
+     * Newly-created thread contexts set IF in their saved RFLAGS.
+     */
+    pic_unmask_irq(0u);
+    serial_write_string("Starting scheduler (interrupts remain disabled until a thread context is installed)...\r\n");
 
     sched_start();
 
-    /* Unreachable. */
     for (;;) {
         __asm__ volatile("hlt");
     }

@@ -13,11 +13,13 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-      - name: Install LLVM toolchain
+      - name: Install build and emulation tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld make
+          sudo apt-get install -y clang lld make qemu-system-x86 ovmf
       - name: Build UEFI application and kernel
         run: make clean all
       - name: Run host-side tests
         run: make test
+      - name: Run UEFI, kernel, IRQ and scheduler smoke test in QEMU
+        run: make smoke-qemu

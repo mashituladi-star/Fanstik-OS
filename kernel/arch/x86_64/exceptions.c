@@ -27,68 +27,68 @@ static const char *exception_names[32] = {
     "Machine Check",
     "SIMD Floating-Point Exception",
     "Virtualization Exception",
+    "Control Protection Exception",
     "Reserved",
     "Reserved",
     "Reserved",
     "Reserved",
+    "Reserved",
+    "Reserved",
+    "Reserved",
+    "VMM Communication Exception",
     "Security Exception",
-    "Reserved",
+    "Reserved"
 };
 
 static void print_hex64(uint64_t value)
 {
     static const char hex[] = "0123456789ABCDEF";
-    char buf[19];
-    buf[0] = '0';
-    buf[1] = 'x';
+    char buffer[19];
+    buffer[0] = '0';
+    buffer[1] = 'x';
     for (int i = 0; i < 16; i++) {
-        buf[2 + i] = hex[(value >> (60 - i * 4)) & 0xF];
+        buffer[2 + i] = hex[(value >> (60 - i * 4)) & 0xFu];
     }
-    buf[18] = '\0';
-    serial_write_string(buf);
+    buffer[18] = '\0';
+    serial_write_string(buffer);
 }
 
-/* Common handler for IRQ vectors 32-47. Acknowledges the PIC, accounts
- * timer ticks for IRQ0, then returns to interrupted code via iretq. */
+/* The interrupt gate has already cleared IF. Acknowledge the PIC before
+ * scheduling so the next timer IRQ is not held in-service while a thread is
+ * switched out from inside this handler.
+ */
 void irq_handler_common(uint8_t vector)
 {
-    uint8_t irq = (uint8_t)(vector - PIC_IRQ_BASE);
+    uint8_t irq;
+
+    if (vector < PIC_IRQ_BASE || vector >= (PIC_IRQ_BASE + 16u)) {
+        return;
+    }
+
+    irq = (uint8_t)(vector - PIC_IRQ_BASE);
+    pic_eoi(irq);
 
     if (irq == 0u) {
         pit_ticks++;
         sched_tick();
     }
-
-    pic_eoi(irq);
-
-    /* Unmask interrupts so nested interrupts can occur. The interrupted
-     * context will restore its own flags on iretq. */
-    __asm__ volatile("sti");
 }
 
-/* Common handler for CPU exceptions (vectors 0-31).
- * All exceptions are fatal at this stage (kernel_panic does not return). */
 void exception_handler_common(uint8_t vector, uint64_t error_code)
 {
     __asm__ volatile("cli");
     serial_write_string("\r\n[FANSTIK EXCEPTION] ");
-    if (vector < 32u) {
-        serial_write_string(exception_names[vector]);
-    } else {
-        serial_write_string("Unknown");
-    }
+    serial_write_string(vector < 32u ? exception_names[vector] : "Unknown");
     serial_write_string(" (vector ");
-    serial_write_string("0x");
     print_hex64((uint64_t)vector);
     serial_write_string(")");
+
     if (vector == 8u || vector == 10u || vector == 11u || vector == 12u ||
         vector == 13u || vector == 14u || vector == 17u || vector == 20u ||
-        vector == 30u) {
-        serial_write_string(", error code: 0x");
+        vector == 21u || vector == 29u || vector == 30u) {
+        serial_write_string(", error code: ");
         print_hex64(error_code);
     }
     serial_write_string("\r\n");
-
     kernel_panic("unhandled CPU exception");
-    /* Unreachable. */
 }
