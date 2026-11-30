@@ -28,14 +28,14 @@ typedef uint64_t (*syscall_handler_t)(uint64_t arg0, uint64_t arg1,
                                       uint64_t arg2, uint64_t arg3,
                                       uint64_t arg4, uint64_t arg5);
 
-/* Initialise SYSCALL/SYSRET MSRs and register the syscall handler. */
+/* Register kernel-side handlers. Hardware SYSCALL entry is intentionally disabled. */
 void syscall_init(void);
 
 /* Register a handler for a specific syscall number. */
 int syscall_register(uint8_t num, syscall_handler_t handler);
 
-/* Common entry point called by the SYSCALL assembly stub. RAX = syscall
- * number, RDI-R9 = arguments. Returns value in RAX. */
+/* Kernel-side dispatcher: number followed by six arguments. Not yet wired
+ * to a safe hardware entry path. */
 uint64_t syscall_handler_common(uint64_t num, uint64_t arg0, uint64_t arg1,
                                 uint64_t arg2, uint64_t arg3, uint64_t arg4,
                                 uint64_t arg5);
